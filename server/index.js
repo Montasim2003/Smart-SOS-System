@@ -8,7 +8,8 @@ const path = require('path');
 const fs = require('fs');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
-const admin = require('firebase-admin');
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getMessaging } = require('firebase-admin/messaging');
 
 const User = require('./models/User');
 const Provider = require('./models/Provider');
@@ -17,17 +18,24 @@ const Emergency = require('./models/Emergency');
 // Firebase Admin Safe Initialization
 let firebaseReady = false;
 try {
-  const serviceAccountPath = path.join(__dirname, 'firebase-service-account.json');
+  const localPath = path.join(__dirname, 'firebase-service-account.json');
+  const renderSecretPath = '/etc/secrets/firebase-service-account.json';
+
   if (process.env.FIREBASE_SERVICE_ACCOUNT) {
     const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+    initializeApp({ credential: cert(serviceAccount) });
     firebaseReady = true;
     console.log('Firebase Admin initialized from environment variable.');
-  } else if (fs.existsSync(serviceAccountPath)) {
-    const serviceAccount = require(serviceAccountPath);
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+  } else if (fs.existsSync(localPath)) {
+    const serviceAccount = require(localPath);
+    initializeApp({ credential: cert(serviceAccount) });
     firebaseReady = true;
     console.log('Firebase Admin initialized from local JSON file.');
+  } else if (fs.existsSync(renderSecretPath)) {
+    const serviceAccount = require(renderSecretPath);
+    initializeApp({ credential: cert(serviceAccount) });
+    firebaseReady = true;
+    console.log('Firebase Admin initialized from Render Secret File.');
   } else {
     console.warn('Warning: firebase-service-account.json not found. Push notifications disabled.');
   }
@@ -538,7 +546,7 @@ io.on('connection', (socket) => {
             tokens: nearbyTokens
           };
 
-          const response = await admin.messaging().sendEachForMulticast(messagePayload);
+          const response = await getMessaging().sendEachForMulticast(messagePayload);
           console.log(`1km SOS Push sent: ${response.successCount} succeeded, ${response.failureCount} failed.`);
         }
       }
