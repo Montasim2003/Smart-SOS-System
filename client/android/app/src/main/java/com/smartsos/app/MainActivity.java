@@ -13,6 +13,9 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
@@ -28,11 +31,48 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        enableLockScreenWakeup();
         createHighPrioritySosChannel();
         requestAllRequiredPermissions();
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().addJavascriptInterface(new WebAppInterface(this), "AndroidBridge");
+        }
+
+        handleCrashIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleCrashIntent(intent);
+    }
+
+    private void enableLockScreenWakeup() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            );
+        }
+    }
+
+    private void handleCrashIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra("crash_detected", false)) {
+            intent.removeExtra("crash_detected");
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('native_crash_detected'));",
+                        null
+                    );
+                }
+            }, 700);
         }
     }
 
@@ -43,7 +83,7 @@ public class MainActivity extends BridgeActivity {
                 "Emergency SOS Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             );
-            sosChannel.setDescription("Urgent emergency alerts within 1km");
+            sosChannel.setDescription("Urgent emergency alerts within 1km & Auto Crash Detection");
             sosChannel.enableVibration(true);
             sosChannel.setVibrationPattern(new long[]{0, 500, 250, 500, 250, 800});
             sosChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -143,9 +183,19 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void setRideMode(boolean enabled) {
+            SharedPreferences prefs = context.getSharedPreferences("SmartSOSPrefs", MODE_PRIVATE);
+            prefs.edit().putBoolean("rideModeEnabled", enabled).apply();
+            startLocationServiceNative();
+        }
+
+        @JavascriptInterface
         public void stopTracking() {
             SharedPreferences prefs = context.getSharedPreferences("SmartSOSPrefs", MODE_PRIVATE);
-            prefs.edit().remove("userId").apply();
+            prefs.edit()
+                .remove("userId")
+                .putBoolean("rideModeEnabled", false)
+                .apply();
             Intent serviceIntent = new Intent(context, LocationService.class);
             context.stopService(serviceIntent);
         }

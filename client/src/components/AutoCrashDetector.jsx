@@ -4,8 +4,8 @@ import { Capacitor } from '@capacitor/core';
 import { ShieldAlert, Activity, X, Play } from 'lucide-react';
 
 export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
-  const [rideMode, setRideMode] = useState(false);
-  const [countdown, setCountdown] = useState(null); // null = কোনো অ্যালার্ট নেই, 20..0 = কাউন্টডাউন চলছে
+  const [rideMode, setRideMode] = useState(() => localStorage.getItem('sos_ride_mode') === 'true');
+  const [countdown, setCountdown] = useState(null);
   const [statusText, setStatusText] = useState('Off (Battery Saver)');
   const [lastGForce, setLastGForce] = useState(1.0);
 
@@ -13,9 +13,12 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
   const sirenIntervalRef = useRef(null);
   const highImpactTimeRef = useRef(0);
   const stillnessCheckRef = useRef(null);
-  const recentSpeedKmhRef = useRef(0);
+  const countdownActiveRef = useRef(false);
 
-  // ১. লাউড সাইরেন ও ভাইব্রেশন চালু করা
+  useEffect(() => {
+    countdownActiveRef.current = countdown !== null;
+  }, [countdown]);
+
   const playSirenPulse = () => {
     try {
       if (navigator.vibrate) {
@@ -54,9 +57,8 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
     if (navigator.vibrate) navigator.vibrate(0);
   };
 
-  // ২. ২০ সেকেন্ডের কাউন্টডাউন শুরু করা
   const startCrashCountdown = (reason = 'Severe Impact Detected') => {
-    if (countdown !== null || activeSosId) return;
+    if (countdownActiveRef.current || activeSosId) return;
     stopAllAlarms();
 
     setStatusText(reason);
@@ -82,15 +84,29 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
     }, 1000);
   };
 
-  // ৩. ইউজার সুস্থ থাকলে অ্যালার্ট বাতিল করা
   const handleCancelCrash = () => {
     stopAllAlarms();
     setCountdown(null);
-    setStatusText(rideMode ? 'Monitoring Sensors (Active)' : 'Off (Battery Saver)');
+    setStatusText(rideMode ? 'Background & Lock-Screen Active' : 'Off (Battery Saver)');
   };
 
-  // ৪. Accelerometer + Gyroscope সেন্সর লিসেনার
+  // নেটিভ অ্যান্ড্রয়েড ব্যাকগ্রাউন্ড সার্ভিস থেকে ক্র্যাশ সিগন্যাল রিসিভ করা
   useEffect(() => {
+    const handleNativeCrash = () => {
+      startCrashCountdown('Background Crash Detected!');
+    };
+    window.addEventListener('native_crash_detected', handleNativeCrash);
+    return () => window.removeEventListener('native_crash_detected', handleNativeCrash);
+  }, [activeSosId]);
+
+  // Ride Mode অন/অফ হলে নেটিভ সার্ভিসকে জানানো + ফোরগ্রাউন্ড সেন্সর চালানো
+  useEffect(() => {
+    localStorage.setItem('sos_ride_mode', String(rideMode));
+
+    if (Capacitor.isNativePlatform() && window.AndroidBridge?.setRideMode) {
+      window.AndroidBridge.setRideMode(rideMode);
+    }
+
     if (!rideMode) {
       stopAllAlarms();
       setStatusText('Off (Battery Saver)');
@@ -98,28 +114,7 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
     }
 
     let accelListener = null;
-    let speedWatchId = null;
-
-    setStatusText('Monitoring Sensors (Active)');
-
-    // GPS স্পিড ট্র্যাকিং (হার্ড ব্রেক বনাম আসল এক্সিডেন্ট আলাদা করার জন্য)
-    if (navigator.geolocation) {
-      speedWatchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          if (pos.coords && typeof pos.coords.speed === 'number' && pos.coords.speed >= 0) {
-            const kmh = pos.coords.speed * 3.6;
-            if (kmh > recentSpeedKmhRef.current) {
-              recentSpeedKmhRef.current = kmh;
-            } else {
-              // ধীরে ধীরে স্পিড রিসেট
-              recentSpeedKmhRef.current = recentSpeedKmhRef.current * 0.85 + kmh * 0.15;
-            }
-          }
-        },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 1000 }
-      );
-    }
+    setStatusText(Capacitor.isNativePlatform() ? 'Background & Lock-Screen Active' : 'Monitoring Sensors (Active)');
 
     const startMotionSensors = async () => {
       try {
@@ -131,21 +126,18 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
           const y = acc.y || 0;
           const z = acc.z || 0;
 
-          // মোট G-Force হিসাব (সাধারণ অবস্থায় ~1G, হার্ড ব্রেকে <1G, এক্সিডেন্টে >= 4G)
           const totalG = Math.sqrt(x * x + y * y + z * z) / 9.81;
           setLastGForce(Number(totalG.toFixed(2)));
 
           const rot = event.rotationRate || {};
           const rotSpeed = Math.abs(rot.alpha || 0) + Math.abs(rot.beta || 0) + Math.abs(rot.gamma || 0);
 
-          // ধাপ ১ ও ২: তীব্র ধাক্কা (>= 4.0G) + হঠাৎ ঘুরে যাওয়া (Rotation > 180)
-          if (totalG >= 4.0 && (rotSpeed > 180 || totalG >= 5.5)) {
+          if (totalG >= 4.0 && (rotSpeed > 180 || totalG >= 5.0)) {
             const now = Date.now();
             if (now - highImpactTimeRef.current > 12000) {
               highImpactTimeRef.current = now;
               setStatusText('Impact Detected! Checking Stillness...');
 
-              // ধাপ ৩: ৩ সেকেন্ড পর চেক করা হচ্ছে ফোন স্থির পড়ে আছে কিনা
               if (stillnessCheckRef.current) clearTimeout(stillnessCheckRef.current);
               stillnessCheckRef.current = setTimeout(() => {
                 startCrashCountdown('Severe Crash Detected!');
@@ -154,7 +146,7 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
           }
         });
       } catch (err) {
-        setStatusText('Sensor ready (Use Test Crash on PC)');
+        setStatusText('Sensor ready (Use Test on PC)');
       }
     };
 
@@ -162,16 +154,12 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
 
     return () => {
       if (accelListener) accelListener.remove();
-      if (speedWatchId !== null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(speedWatchId);
-      }
       stopAllAlarms();
     };
   }, [rideMode]);
 
   return (
     <>
-      {/* ড্যাশবোর্ডের ভেতরে Ride / Auto Crash Detection বার */}
       <div style={{
         marginBottom: '0.85rem',
         padding: '0.75rem 0.9rem',
@@ -199,7 +187,6 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginLeft: 'auto' }}>
-          {/* স্যারকে দেখানোর জন্য Test Crash ডেমো বাটন */}
           <button
             type="button"
             onClick={() => startCrashCountdown('Demo Crash Triggered')}
@@ -241,7 +228,6 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
         </div>
       </div>
 
-      {/* ২০ সেকেন্ডের লাউড কাউন্টডাউন ও Cancel পপ-আপ */}
       {countdown !== null && (
         <div style={{
           position: 'fixed',
