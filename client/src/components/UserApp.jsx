@@ -13,6 +13,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle } from 'react-
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { Sky3DScene } from '../App';
+import AutoCrashDetector from './AutoCrashDetector';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -149,7 +150,6 @@ export default function UserApp() {
     } catch (e) {}
   };
 
-  // Loud 3-Tone Emergency Chime + Vibration when app is open
   const playNearbyBeep = () => {
     try {
       if (navigator.vibrate) {
@@ -288,7 +288,6 @@ export default function UserApp() {
         setMedicalNotes(parsedUser.medicalNotes || '');
         setNidNumber(parsedUser.nidNumber || '');
 
-        // Start Native Android Foreground Location Service while logged in
         if (Capacitor.isNativePlatform() && uid && window.AndroidBridge?.startTracking) {
           window.AndroidBridge.startTracking(String(uid), BACKEND_URL);
         }
@@ -744,7 +743,6 @@ export default function UserApp() {
     e.target.value = '';
   };
 
-  // Complete Logout: Stops Background Service, Clears Server Push Token & Location
   const handleLogout = async () => {
     const uid = userIdRef.current || user?.id || user?._id;
     await stopLiveGpsTracking();
@@ -798,37 +796,39 @@ export default function UserApp() {
       <div className="glass-3d-shell">
         <div style={{
           display: 'flex',
+          flexWrap: 'wrap',
           justifyContent: 'space-between',
           alignItems: 'center',
-          paddingBottom: '1.1rem',
+          gap: '0.65rem',
+          paddingBottom: '0.95rem',
           marginBottom: '0.8rem',
-          borderBottom: '1.5px solid rgba(0, 102, 255, 0.14)'
+          borderBottom: '1.5px solid rgba(0, 102, 255, 0.16)'
         }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <h2 className="title-gradient-3d" style={{ fontSize: '1.5rem' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+              <h2 className="title-gradient-3d" style={{ fontSize: '1.42rem' }}>
                 Smart SOS
               </h2>
               <span style={{
                 display: 'inline-flex', alignItems: 'center', gap: '3px',
-                padding: '0.2rem 0.55rem', borderRadius: '999px',
-                background: '#d1fae5', border: '1px solid #34d399',
-                color: '#047857', fontSize: '0.68rem', fontWeight: 800
+                padding: '0.18rem 0.5rem', borderRadius: '999px',
+                background: 'rgba(209, 250, 229, 0.88)', border: '1px solid #34d399',
+                color: '#047857', fontSize: '0.66rem', fontWeight: 800, whiteSpace: 'nowrap'
               }}>
                 <ShieldCheck size={12} /> NID Verified
               </span>
             </div>
-            <span style={{ fontSize: '0.88rem', color: '#0052cc', fontWeight: 800 }}>
+            <span style={{ display: 'block', marginTop: '2px', fontSize: '0.84rem', color: '#0052cc', fontWeight: 800 }}>
               {user?.username || 'Citizen'} {phone && `• ${phone}`}
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.6rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
             <button className="pill-btn-3d" onClick={() => setShowProfileModal(true)}>
-              <User size={15} /> Profile
+              <User size={14} /> Profile
             </button>
             <button className="pill-btn-3d" onClick={handleLogout}>
-              <LogOut size={15} /> Logout
+              <LogOut size={14} /> Logout
             </button>
           </div>
         </div>
@@ -838,7 +838,7 @@ export default function UserApp() {
             marginBottom: '1rem',
             padding: '1rem',
             borderRadius: '22px',
-            background: 'linear-gradient(145deg, #fff1f2, #ffe4e6)',
+            background: 'linear-gradient(145deg, rgba(255, 241, 242, 0.92), rgba(255, 228, 230, 0.92))',
             border: '2px solid #f43f5e',
             boxShadow: '0 12px 25px rgba(225, 29, 72, 0.22)'
           }}>
@@ -896,47 +896,54 @@ export default function UserApp() {
           </div>
         )}
 
-        <p style={{ textAlign: 'center', color: '#1e3a8a', fontSize: '0.9rem', marginBottom: '0.5rem', fontWeight: 700 }}>
+        <AutoCrashDetector
+          onCrashConfirmed={() => triggerSOS('All Emergency')}
+          activeSosId={activeSosId}
+        />
+
+        <p style={{ textAlign: 'center', color: '#0a2540', fontSize: '0.88rem', marginBottom: '0.4rem', fontWeight: 700 }}>
           Tap center <strong style={{ color: '#e11d48' }}>SOS Core (Alerts All + 1 KM Users)</strong> or select unit:
         </p>
 
-        <div className="cross-hub-stage">
-          <div className="cross-track-h" />
-          <div className="cross-track-v" />
+        <div className="cross-hub-wrapper">
+          <div className="cross-hub-stage">
+            <div className="cross-track-h" />
+            <div className="cross-track-v" />
 
-          <button className="service-orb-node node-top" onClick={() => triggerSOS('Ambulance')}>
-            <div className="service-orb-inner">
-              <Plus size={24} strokeWidth={2.8} />
-              <span>Ambulance</span>
-            </div>
-          </button>
+            <button className="service-orb-node node-top" onClick={() => triggerSOS('Ambulance')}>
+              <div className="service-orb-inner">
+                <Plus size={24} strokeWidth={2.8} />
+                <span>Ambulance</span>
+              </div>
+            </button>
 
-          <button className="service-orb-node node-left" onClick={() => triggerSOS('Fire Service')}>
-            <div className="service-orb-inner">
-              <Flame size={24} strokeWidth={2.5} />
-              <span>Fire</span>
-            </div>
-          </button>
+            <button className="service-orb-node node-left" onClick={() => triggerSOS('Fire Service')}>
+              <div className="service-orb-inner">
+                <Flame size={24} strokeWidth={2.5} />
+                <span>Fire</span>
+              </div>
+            </button>
 
-          <button className="sos-core-3d" onClick={() => triggerSOS('All Emergency')}>
-            <div className="sos-core-inner">
-              <span>SOS</span>
-            </div>
-          </button>
+            <button className="sos-core-3d" onClick={() => triggerSOS('All Emergency')}>
+              <div className="sos-core-inner">
+                <span>SOS</span>
+              </div>
+            </button>
 
-          <button className="service-orb-node node-right" onClick={() => triggerSOS('Police')}>
-            <div className="service-orb-inner">
-              <Shield size={24} strokeWidth={2.5} />
-              <span>Police</span>
-            </div>
-          </button>
+            <button className="service-orb-node node-right" onClick={() => triggerSOS('Police')}>
+              <div className="service-orb-inner">
+                <Shield size={24} strokeWidth={2.5} />
+                <span>Police</span>
+              </div>
+            </button>
 
-          <button className="service-orb-node node-bottom" onClick={() => triggerSOS('Hospital')}>
-            <div className="service-orb-inner">
-              <AlertTriangle size={24} strokeWidth={2.5} />
-              <span>Hospital</span>
-            </div>
-          </button>
+            <button className="service-orb-node node-bottom" onClick={() => triggerSOS('Hospital')}>
+              <div className="service-orb-inner">
+                <AlertTriangle size={24} strokeWidth={2.5} />
+                <span>Hospital</span>
+              </div>
+            </button>
+          </div>
         </div>
 
         {activeSosId && (
@@ -944,11 +951,11 @@ export default function UserApp() {
             marginTop: '1.1rem',
             padding: '1.15rem',
             borderRadius: '24px',
-            background: 'linear-gradient(145deg, #ffffff, #e6f2ff)',
-            border: '2px solid #ffffff',
-            boxShadow: '0 14px 30px rgba(35, 95, 165, 0.22)'
+            background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.85), rgba(230, 242, 255, 0.82))',
+            border: '2px solid rgba(255, 255, 255, 0.92)',
+            boxShadow: '0 14px 30px rgba(35, 95, 165, 0.2)'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.4rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
                 <span style={{
                   width: '11px', height: '11px', borderRadius: '50%',
@@ -1116,7 +1123,7 @@ export default function UserApp() {
           backdropFilter: 'blur(10px)', zIndex: 2500,
           display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
         }}>
-          <div className="glass-3d-shell" style={{ maxWidth: '430px' }}>
+          <div className="glass-3d-shell" style={{ maxWidth: '430px', background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(232, 244, 255, 0.9))' }}>
             <h2 className="title-gradient-3d" style={{ fontSize: '1.5rem', marginBottom: '1.2rem' }}>
               Citizen NID & Medical Profile
             </h2>
@@ -1190,7 +1197,7 @@ export default function UserApp() {
           backdropFilter: 'blur(12px)', zIndex: 2600,
           display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
         }}>
-          <div className="glass-3d-shell" style={{ maxWidth: '440px' }}>
+          <div className="glass-3d-shell" style={{ maxWidth: '440px', background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(232, 244, 255, 0.9))' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.8rem' }}>
               <h3 style={{ color: '#e11d48', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <CheckCircle size={20} /> {selectedService} Alert Active!
@@ -1286,7 +1293,8 @@ export default function UserApp() {
           display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
         }}>
           <div className="glass-3d-shell" style={{
-            maxWidth: '450px', height: '540px', display: 'flex', flexDirection: 'column', padding: '1.25rem'
+            maxWidth: '450px', height: '540px', display: 'flex', flexDirection: 'column', padding: '1.25rem',
+            background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(232, 244, 255, 0.9))'
           }}>
             <div style={{
               display: 'flex', justifyContent: 'space-between', alignItems: 'center',

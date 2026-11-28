@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@capacitor/motion": "^8.0.1"
+  }
+}
