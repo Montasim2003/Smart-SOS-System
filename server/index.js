@@ -407,7 +407,7 @@ app.post('/api/auth/provider/login', async (req, res) => {
 // Native Lock-Screen Auto Crash SOS Trigger
 app.post('/api/sos/auto-trigger', async (req, res) => {
   try {
-    const { userId, lat, lng, service } = req.body;
+    const { userId, lat, lng } = req.body;
     if (!userId) return res.status(400).json({ success: false, message: 'userId required' });
 
     const user = await User.findById(userId).lean();
@@ -420,7 +420,8 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
         $set: {
           userId,
           emergencyId: sosId,
-          service: service || 'All Emergency (Auto Crash)',
+          service: 'All Emergency',
+          message: '🚨 AUTO CRASH DETECTED! Rider did not respond within 20 seconds.',
           location,
           profile: {
             name: user?.username || 'Citizen',
@@ -462,7 +463,7 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
             title: '🚨 AUTO CRASH SOS DETECTED!',
             body: `${user?.username || 'A rider'} had an accident within 1km and did not respond!`
           },
-          data: { sosId, service: sosReport.service, lat: String(location.lat), lng: String(location.lng) },
+          data: { sosId, service: 'All Emergency', lat: String(location.lat), lng: String(location.lng) },
           android: {
             priority: 'high',
             notification: {
