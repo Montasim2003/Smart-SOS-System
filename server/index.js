@@ -404,6 +404,85 @@ app.post('/api/auth/provider/login', async (req, res) => {
   }
 });
 
+// Native Lock-Screen Auto Crash SOS Trigger
+app.post('/api/sos/auto-trigger', async (req, res) => {
+  try {
+    const { userId, lat, lng, service } = req.body;
+    if (!userId) return res.status(400).json({ success: false, message: 'userId required' });
+
+    const user = await User.findById(userId).lean();
+    const sosId = 'SOS-AUTO-' + Date.now();
+    const location = { lat: Number(lat) || 23.8103, lng: Number(lng) || 90.4125 };
+
+    const savedEmergency = await Emergency.findOneAndUpdate(
+      { emergencyId: sosId },
+      {
+        $set: {
+          userId,
+          emergencyId: sosId,
+          service: service || 'All Emergency (Auto Crash)',
+          location,
+          profile: {
+            name: user?.username || 'Citizen',
+            nidNumber: user?.nidNumber || 'Verified Citizen',
+            phone: user?.phone || 'Not Provided',
+            bloodGroup: user?.bloodGroup || 'N/A',
+            medicalNotes: user?.medicalNotes || 'Auto Crash Detected (Unconscious/No Response)'
+          }
+        },
+        $setOnInsert: { status: 'Pending', chatMessages: [] }
+      },
+      { upsert: true, new: true, strict: false }
+    ).lean();
+
+    const sosReport = {
+      ...savedEmergency,
+      id: savedEmergency.emergencyId,
+      chatMessages: savedEmergency.chatMessages || []
+    };
+
+    io.emit('new_emergency', sosReport);
+
+    if (firebaseReady) {
+      const query = {
+        fcmToken: { $ne: null },
+        'lastLocation.lat': { $ne: null },
+        'lastLocation.lng': { $ne: null },
+        _id: { $ne: userId }
+      };
+      const candidates = await User.find(query).select('fcmToken lastLocation').lean();
+      const nearbyTokens = [];
+      for (const u of candidates) {
+        const dist = getDistanceKm(location.lat, location.lng, u.lastLocation.lat, u.lastLocation.lng);
+        if (dist <= 1.0 && u.fcmToken) nearbyTokens.push(u.fcmToken);
+      }
+      if (nearbyTokens.length > 0) {
+        await getMessaging().sendEachForMulticast({
+          notification: {
+            title: '🚨 AUTO CRASH SOS DETECTED!',
+            body: `${user?.username || 'A rider'} had an accident within 1km and did not respond!`
+          },
+          data: { sosId, service: sosReport.service, lat: String(location.lat), lng: String(location.lng) },
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'sos_emergency_channel',
+              sound: 'default',
+              notificationPriority: 'PRIORITY_MAX',
+              visibility: 'PUBLIC'
+            }
+          },
+          tokens: nearbyTokens
+        });
+      }
+    }
+
+    res.json({ success: true, id: sosId });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.post('/api/sos/update', upload.fields([
   { name: 'voice', maxCount: 1 },
   { name: 'video', maxCount: 1 }

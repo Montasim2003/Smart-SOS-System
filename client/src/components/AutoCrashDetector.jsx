@@ -86,6 +86,9 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
 
   const handleCancelCrash = () => {
     stopAllAlarms();
+    if (Capacitor.isNativePlatform() && window.AndroidBridge?.cancelNativeCrash) {
+      window.AndroidBridge.cancelNativeCrash();
+    }
     setCountdown(null);
     setStatusText(rideMode ? 'Background & Lock-Screen Active' : 'Off (Battery Saver)');
   };
@@ -132,7 +135,7 @@ export default function AutoCrashDetector({ onCrashConfirmed, activeSosId }) {
           const rot = event.rotationRate || {};
           const rotSpeed = Math.abs(rot.alpha || 0) + Math.abs(rot.beta || 0) + Math.abs(rot.gamma || 0);
 
-          if (totalG >= 4.0 && (rotSpeed > 180 || totalG >= 5.0)) {
+          if (totalG >= 4.8 && (rotSpeed > 180 || totalG >= 5.5)) {
             const now = Date.now();
             if (now - highImpactTimeRef.current > 12000) {
               highImpactTimeRef.current = now;

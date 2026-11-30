@@ -190,6 +190,13 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void cancelNativeCrash() {
+            Intent cancelIntent = new Intent(context, LocationService.class);
+            cancelIntent.setAction(LocationService.ACTION_CANCEL_CRASH);
+            context.startService(cancelIntent);
+        }
+
+        @JavascriptInterface
         public void stopTracking() {
             SharedPreferences prefs = context.getSharedPreferences("SmartSOSPrefs", MODE_PRIVATE);
             prefs.edit()
