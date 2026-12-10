@@ -58,6 +58,73 @@ function getDistanceKm(lat1, lon1, lat2, lon2) {
 }
 
 const MAX_NEAREST_PROVIDERS = 10;
+const recentSosLocks = [];
+
+function cleanupSosLocks() {
+  const cutoff = Date.now() - 45 * 1000;
+  while (recentSosLocks.length > 0 && recentSosLocks[0].timestamp < cutoff) {
+    recentSosLocks.shift();
+  }
+}
+
+function findInMemoryDuplicate(lat, lng, userId) {
+  cleanupSosLocks();
+  for (let i = recentSosLocks.length - 1; i >= 0; i--) {
+    const entry = recentSosLocks[i];
+    if (userId && entry.userId && entry.userId.toString() === userId.toString()) {
+      return entry;
+    }
+    if (
+      typeof lat === 'number' &&
+      typeof lng === 'number' &&
+      typeof entry.lat === 'number' &&
+      typeof entry.lng === 'number'
+    ) {
+      if (getDistanceKm(lat, lng, entry.lat, entry.lng) <= 0.15) {
+        return entry;
+      }
+    }
+  }
+  return null;
+}
+
+function registerSosLock(emergencyId, lat, lng, userId) {
+  cleanupSosLocks();
+  recentSosLocks.push({
+    emergencyId,
+    userId: userId ? userId.toString() : null,
+    lat: typeof lat === 'number' ? lat : null,
+    lng: typeof lng === 'number' ? lng : null,
+    timestamp: Date.now()
+  });
+}
+
+async function findRecentDuplicateEmergency(lat, lng, userId) {
+  const cutoff = new Date(Date.now() - 45 * 1000);
+  const recent = await Emergency.find({
+    status: 'Pending',
+    createdAt: { $gte: cutoff }
+  }).sort({ createdAt: -1 }).lean();
+
+  for (const emp of recent) {
+    if (userId && emp.userId && emp.userId.toString() === userId.toString()) {
+      return emp;
+    }
+    const eLat = emp.location?.lat;
+    const eLng = emp.location?.lng;
+    if (
+      typeof lat === 'number' &&
+      typeof lng === 'number' &&
+      typeof eLat === 'number' &&
+      typeof eLng === 'number'
+    ) {
+      if (getDistanceKm(lat, lng, eLat, eLng) <= 0.15) {
+        return emp;
+      }
+    }
+  }
+  return null;
+}
 
 async function getNearestProviderIds(lat, lng, service, limit = MAX_NEAREST_PROVIDERS) {
   const query = {
@@ -105,6 +172,11 @@ function emitToTargetedProviders(providerIds, eventName, payload) {
   (providerIds || []).forEach((pid) => {
     io.to(`provider_${pid.toString()}`).emit(eventName, payload);
   });
+}
+
+function emitEmergencyAlert(providerIds, eventName, payload) {
+  emitToTargetedProviders(providerIds, eventName, payload);
+  io.to('citizens').emit(eventName, payload);
 }
 
 app.use((req, res, next) => {
@@ -446,16 +518,32 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
     const { userId, lat, lng } = req.body;
     if (!userId) return res.status(400).json({ success: false, message: 'userId required' });
 
-    const user = await User.findById(userId).lean();
-    const sosId = 'SOS-AUTO-' + Date.now();
     const location = { lat: Number(lat) || 23.8103, lng: Number(lng) || 90.4125 };
+
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+
+    const memDup = findInMemoryDuplicate(location.lat, location.lng, userId);
+    if (memDup) {
+      return res.json({ success: true, id: memDup.emergencyId, deduplicated: true });
+    }
+
+    const dbDup = await findRecentDuplicateEmergency(location.lat, location.lng, userId);
+    if (dbDup) {
+      return res.json({ success: true, id: dbDup.emergencyId, deduplicated: true });
+    }
+
+    const sosId = 'SOS-AUTO-' + Date.now();
+    registerSosLock(sosId, location.lat, location.lng, userId);
+
+    const validUserId = mongoose.Types.ObjectId.isValid(userId) ? userId : null;
+    const user = validUserId ? await User.findById(validUserId).lean() : null;
     const targetProviderIds = await getNearestProviderIds(location.lat, location.lng, 'All Emergency', MAX_NEAREST_PROVIDERS);
 
     const savedEmergency = await Emergency.findOneAndUpdate(
       { emergencyId: sosId },
       {
         $set: {
-          userId,
+          userId: validUserId,
           emergencyId: sosId,
           service: 'All Emergency',
           message: '🚨 AUTO CRASH DETECTED! Rider did not respond within 20 seconds.',
@@ -470,7 +558,7 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
             medicalNotes: user?.medicalNotes || 'Auto Crash Detected (Unconscious/No Response)'
           }
         },
-        $setOnInsert: { status: 'Pending', chatMessages: [] }
+        $setOnInsert: { status: 'Pending', chatMessages: [], aliasIds: [] }
       },
       { upsert: true, new: true, strict: false }
     ).lean();
@@ -481,15 +569,17 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
       chatMessages: savedEmergency.chatMessages || []
     };
 
-    emitToTargetedProviders(targetProviderIds, 'new_emergency', sosReport);
+    emitEmergencyAlert(targetProviderIds, 'new_emergency', sosReport);
 
     if (firebaseReady) {
       const query = {
         fcmToken: { $ne: null },
         'lastLocation.lat': { $ne: null },
-        'lastLocation.lng': { $ne: null },
-        _id: { $ne: userId }
+        'lastLocation.lng': { $ne: null }
       };
+      if (validUserId) {
+        query._id = { $ne: validUserId };
+      }
       const candidates = await User.find(query).select('fcmToken lastLocation').lean();
       const nearbyTokens = [];
       for (const u of candidates) {
@@ -535,7 +625,9 @@ app.post('/api/sos/update', upload.fields([
   const videoUrl = videoFile ? `/uploads/${videoFile.filename}` : null;
 
   try {
-    const emergency = await Emergency.findOne({ emergencyId: id });
+    const emergency = await Emergency.findOne({
+      $or: [{ emergencyId: id }, { aliasIds: id }]
+    });
     if (emergency) {
       if (message) emergency.message = message;
       if (voiceUrl) emergency.voiceUrl = voiceUrl;
@@ -543,7 +635,7 @@ app.post('/api/sos/update', upload.fields([
       await emergency.save();
 
       const updateData = {
-        id,
+        id: emergency.emergencyId,
         message: emergency.message,
         voiceUrl: emergency.voiceUrl,
         videoUrl: emergency.videoUrl,
@@ -555,6 +647,7 @@ app.post('/api/sos/update', upload.fields([
       } else {
         emitToTargetedProviders(emergency.targetProviderIds || [], 'update_emergency', updateData);
       }
+      io.to('citizens').emit('update_emergency', updateData);
 
       res.status(200).json({ success: true, message: 'SOS media updated successfully', updateData });
     } else {
@@ -566,8 +659,11 @@ app.post('/api/sos/update', upload.fields([
 });
 
 io.on('connection', (socket) => {
+  socket.join('citizens');
+
   socket.on('register_provider', async ({ providerId, lat, lng } = {}) => {
     if (!providerId || !mongoose.Types.ObjectId.isValid(providerId)) return;
+    socket.leave('citizens');
     socket.join(`provider_${providerId}`);
 
     if (typeof lat === 'number' && typeof lng === 'number') {
@@ -646,8 +742,44 @@ io.on('connection', (socket) => {
     try {
       const sosLat = data.location?.lat ?? data.location?.latitude;
       const sosLng = data.location?.lng ?? data.location?.longitude;
-      let targetProviderIds = [];
 
+      if (data.service === 'All Emergency' && typeof sosLat === 'number' && typeof sosLng === 'number') {
+        const memDup = findInMemoryDuplicate(sosLat, sosLng, data.userId);
+        const existing = memDup
+          ? await Emergency.findOne({ emergencyId: memDup.emergencyId }).lean()
+          : await findRecentDuplicateEmergency(sosLat, sosLng, data.userId);
+
+        if (existing && existing.emergencyId !== data.id) {
+          const merged = await Emergency.findOneAndUpdate(
+            { emergencyId: existing.emergencyId },
+            {
+              $set: {
+                userId: data.userId || existing.userId || null,
+                profile: data.profile || existing.profile,
+                photoUrl: saveBase64Photo(data.photo) || existing.photoUrl,
+                photoFrontUrl: saveBase64Photo(data.photoFront) || existing.photoFrontUrl,
+                photoBackUrl: saveBase64Photo(data.photoBack) || existing.photoBackUrl
+              },
+              $addToSet: { aliasIds: data.id }
+            },
+            { new: true, strict: false }
+          ).lean();
+
+          if (merged) {
+            const updatedReport = {
+              ...merged,
+              id: merged.emergencyId,
+              chatMessages: merged.chatMessages || []
+            };
+            emitEmergencyAlert(merged.targetProviderIds || [], 'new_emergency', updatedReport);
+            return;
+          }
+        }
+      }
+
+      registerSosLock(data.id, sosLat, sosLng, data.userId);
+
+      let targetProviderIds = [];
       if (typeof sosLat === 'number' && typeof sosLng === 'number') {
         targetProviderIds = await getNearestProviderIds(sosLat, sosLng, data.service, MAX_NEAREST_PROVIDERS);
       }
@@ -669,7 +801,8 @@ io.on('connection', (socket) => {
           },
           $setOnInsert: {
             status: 'Pending',
-            chatMessages: []
+            chatMessages: [],
+            aliasIds: []
           }
         },
         { upsert: true, new: true, strict: false }
@@ -681,7 +814,7 @@ io.on('connection', (socket) => {
         chatMessages: savedEmergency.chatMessages || []
       };
 
-      emitToTargetedProviders(targetProviderIds, 'new_emergency', sosReport);
+      emitEmergencyAlert(targetProviderIds, 'new_emergency', sosReport);
 
       if (firebaseReady && typeof sosLat === 'number' && typeof sosLng === 'number') {
         const query = {
@@ -754,7 +887,7 @@ io.on('connection', (socket) => {
       }
 
       const updated = await Emergency.findOneAndUpdate(
-        { emergencyId: data.id, status: 'Pending' },
+        { $or: [{ emergencyId: data.id }, { aliasIds: data.id }], status: 'Pending' },
         { $set: updateFields },
         { new: true, strict: false }
       ).lean();
@@ -764,9 +897,11 @@ io.on('connection', (socket) => {
         return;
       }
 
+      const targetId = updated.emergencyId;
+
       if (providerId) {
         io.to(`provider_${providerId}`).emit('update_emergency_status', {
-          id: data.id,
+          id: targetId,
           status: 'Dispatched',
           assignedProviderId: providerId
         });
@@ -774,14 +909,14 @@ io.on('connection', (socket) => {
         const otherProviders = (updated.targetProviderIds || []).filter(
           (pid) => pid.toString() !== providerId.toString()
         );
-        emitToTargetedProviders(otherProviders, 'sos_claimed_by_other', { id: data.id });
+        emitToTargetedProviders(otherProviders, 'sos_claimed_by_other', { id: targetId });
       } else {
-        io.emit('update_emergency_status', { id: data.id, status: 'Dispatched' });
+        io.emit('update_emergency_status', { id: targetId, status: 'Dispatched' });
       }
 
       io.emit('sos_accepted', {
-        id: data.id,
-        sosId: data.id,
+        id: targetId,
+        sosId: targetId,
         message: 'Help is on the way!',
         providerName: updated.assignedProviderName
       });
@@ -793,21 +928,20 @@ io.on('connection', (socket) => {
   socket.on('live_location_update', async (data) => {
     try {
       const updated = await Emergency.findOneAndUpdate(
-        { emergencyId: data.id },
+        { $or: [{ emergencyId: data.id }, { aliasIds: data.id }] },
         { $set: { location: data.location } },
         { new: true, strict: false }
       ).lean();
 
       if (!updated) return;
 
-      const payload = { id: data.id, location: data.location };
+      const payload = { id: updated.emergencyId, location: data.location };
       if (updated.assignedProviderId) {
         io.to(`provider_${updated.assignedProviderId.toString()}`).emit('update_emergency_location', payload);
       } else if (updated.targetProviderIds && updated.targetProviderIds.length > 0) {
         emitToTargetedProviders(updated.targetProviderIds, 'update_emergency_location', payload);
-      } else {
-        io.emit('update_emergency_location', payload);
       }
+      io.to('citizens').emit('update_emergency_location', payload);
     } catch (err) {
       console.error('Error updating live location:', err);
     }
@@ -815,12 +949,14 @@ io.on('connection', (socket) => {
 
   socket.on('provider_location_update', async (data) => {
     try {
-      await Emergency.findOneAndUpdate(
-        { emergencyId: data.id },
+      const updated = await Emergency.findOneAndUpdate(
+        { $or: [{ emergencyId: data.id }, { aliasIds: data.id }] },
         { $set: { providerLocation: data.location } },
-        { strict: false }
-      );
-      io.emit('rescue_team_location', { id: data.id, location: data.location });
+        { new: true, strict: false }
+      ).lean();
+
+      const targetId = updated ? updated.emergencyId : data.id;
+      io.emit('rescue_team_location', { id: targetId, location: data.location });
     } catch (err) {
       console.error('Error updating provider live location:', err);
     }
@@ -838,11 +974,14 @@ io.on('connection', (socket) => {
     };
 
     try {
-      await Emergency.findOneAndUpdate(
-        { emergencyId: data.sosId },
+      const updated = await Emergency.findOneAndUpdate(
+        { $or: [{ emergencyId: data.sosId }, { aliasIds: data.sosId }] },
         { $push: { chatMessages: chatItem } },
-        { strict: false }
-      );
+        { new: true, strict: false }
+      ).lean();
+      if (updated) {
+        chatItem.sosId = updated.emergencyId;
+      }
     } catch (err) {
       console.error('Error saving chat message:', err);
     }
@@ -852,12 +991,24 @@ io.on('connection', (socket) => {
 
   socket.on('delete_sos', async (data) => {
     try {
-      const deleted = await Emergency.findOneAndDelete({ emergencyId: data.id }).lean();
-      if (deleted && deleted.targetProviderIds && deleted.targetProviderIds.length > 0) {
-        emitToTargetedProviders(deleted.targetProviderIds, 'sos_deleted', { id: data.id });
-      } else {
-        io.emit('sos_deleted', { id: data.id });
+      const deleted = await Emergency.findOneAndDelete({
+        $or: [{ emergencyId: data.id }, { aliasIds: data.id }]
+      }).lean();
+
+      const deletedIds = new Set([data.id]);
+      if (deleted) {
+        deletedIds.add(deleted.emergencyId);
+        (deleted.aliasIds || []).forEach((aid) => deletedIds.add(aid));
       }
+
+      deletedIds.forEach((delId) => {
+        if (deleted && deleted.targetProviderIds && deleted.targetProviderIds.length > 0) {
+          emitToTargetedProviders(deleted.targetProviderIds, 'sos_deleted', { id: delId });
+        } else {
+          io.emit('sos_deleted', { id: delId });
+        }
+        io.to('citizens').emit('sos_deleted', { id: delId });
+      });
     } catch (err) {
       console.error('Error deleting SOS:', err);
     }

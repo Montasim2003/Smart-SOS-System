@@ -19,6 +19,7 @@ export default function UserLogin() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
+  const isNativeApp = Boolean(window.Capacitor?.isNativePlatform?.()) || window.location.hostname === 'app.smartsos.local';
   const isNidFormatValid = /^(?:\d{10}|\d{13}|\d{17})$/.test(nidNumber.trim());
 
   const handleNidPhotoChange = (e) => {
@@ -45,15 +46,15 @@ export default function UserLogin() {
         }
       }
       if (!nidPhotoName) {
-         setError('Please capture an image of your NID Card.');
-         return;
+        setError('Please capture an image of your NID Card.');
+        return;
       }
     }
 
     setLoading(true);
 
     const endpoint = isRegistering ? '/api/auth/user/register' : '/api/auth/user/login';
-    
+
     let fetchOptions = {};
 
     if (isRegistering) {
@@ -63,10 +64,10 @@ export default function UserLogin() {
       formData.append('nidNumber', nidNumber.trim());
       formData.append('dob', dob);
       formData.append('phone', phone);
-      
+
       const fileInput = document.querySelector('input[name="nidPhotoFile"]');
       if (fileInput && fileInput.files[0]) {
-         formData.append('nidPhoto', fileInput.files[0]);
+        formData.append('nidPhoto', fileInput.files[0]);
       }
 
       fetchOptions = {
@@ -83,10 +84,9 @@ export default function UserLogin() {
 
     try {
       const res = await fetch(`${API_URL}${endpoint}`, fetchOptions);
-      const contentType = res.headers.get("content-type");
-      
-      // Prevent crashing if server returns HTML error instead of JSON
-      if (contentType && contentType.includes("application/json")) {
+      const contentType = res.headers.get('content-type');
+
+      if (contentType && contentType.includes('application/json')) {
         const data = await res.json();
         if (data.success) {
           localStorage.setItem('sos_token', data.token);
@@ -112,9 +112,11 @@ export default function UserLogin() {
       <Sky3DScene />
 
       <div className="glass-3d-shell" style={{ maxWidth: '450px' }}>
-        <button className="pill-btn-3d" onClick={() => navigate('/')} style={{ marginBottom: '1rem' }}>
-          <ArrowLeft size={15} /> Back
-        </button>
+        {!isNativeApp && (
+          <button className="pill-btn-3d" onClick={() => navigate('/')} style={{ marginBottom: '1rem' }}>
+            <ArrowLeft size={15} /> Back
+          </button>
+        )}
 
         <div style={{ textAlign: 'center', marginBottom: '1.4rem' }}>
           <div className="orb-icon-3d">

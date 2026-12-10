@@ -3,8 +3,8 @@
   "appName": "Smart SOS",
   "webDir": "dist",
   "server": {
-    "url": "https://smart-sos-system.vercel.app",
-    "cleartext": true
+    "hostname": "app.smartsos.local",
+    "androidScheme": "https"
   },
   "plugins": {
     "PushNotifications": {
