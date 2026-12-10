@@ -33,8 +33,8 @@ const API_URL = window.location.hostname === 'localhost'
 
 const fallbackSocket = io(API_URL || window.location.origin, {
   path: '/socket.io/',
-  transports: ['polling'],
-  upgrade: false,
+  transports: ['polling', 'websocket'],
+  upgrade: true,
   reconnection: true,
   reconnectionAttempts: Infinity,
   reconnectionDelay: 1500,
@@ -50,10 +50,20 @@ export default function ProviderDashboard({ socket: propSocket }) {
   const [activeTab, setActiveTab] = useState('pending');
   const [myLocation, setMyLocation] = useState(null);
   const [chatText, setChatText] = useState('');
+  const [dispatchNotice, setDispatchNotice] = useState('');
 
   const navigate = useNavigate();
   const trackerRef = useRef(null);
   const chatEndRef = useRef(null);
+  const latestLocationRef = useRef(null);
+  const lastPresenceSyncRef = useRef(0);
+  const dispatchedIdsRef = useRef([]);
+
+  useEffect(() => {
+    dispatchedIdsRef.current = emergencies
+      .filter((e) => e.status === 'Dispatched')
+      .map((e) => e.id);
+  }, [emergencies]);
 
   useEffect(() => {
     const info = localStorage.getItem('providerInfo');
@@ -62,17 +72,10 @@ export default function ProviderDashboard({ socket: propSocket }) {
     } else {
       navigate('/provider/login');
     }
-
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => setMyLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        () => {},
-        { enableHighAccuracy: true }
-      );
-    }
   }, [navigate]);
 
   const serviceType = providerInfo?.serviceType;
+  const providerId = providerInfo?.id || providerInfo?._id;
 
   const handleLogout = () => {
     localStorage.removeItem('providerToken');
@@ -81,7 +84,7 @@ export default function ProviderDashboard({ socket: propSocket }) {
   };
 
   useEffect(() => {
-    if (!serviceType || !activeSocket) return;
+    if (!serviceType || !providerId || !activeSocket) return;
 
     const playAlarm = () => {
       try {
@@ -90,10 +93,72 @@ export default function ProviderDashboard({ socket: propSocket }) {
       } catch (e) {}
     };
 
-    activeSocket.emit('get_emergencies');
+    const registerProviderWithCoords = (lat = null, lng = null) => {
+      if (typeof lat === 'number' && typeof lng === 'number') {
+        const coords = { lat, lng };
+        latestLocationRef.current = coords;
+        setMyLocation(coords);
+        lastPresenceSyncRef.current = Date.now();
+      }
+      activeSocket.emit('register_provider', { providerId, lat, lng });
+      activeSocket.emit('get_emergencies', { providerId });
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => registerProviderWithCoords(pos.coords.latitude, pos.coords.longitude),
+        () => registerProviderWithCoords(null, null),
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+
+      if (trackerRef.current) {
+        navigator.geolocation.clearWatch(trackerRef.current);
+      }
+
+      trackerRef.current = navigator.geolocation.watchPosition(
+        (position) => {
+          const coords = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          };
+          latestLocationRef.current = coords;
+          setMyLocation(coords);
+
+          const now = Date.now();
+          if (now - lastPresenceSyncRef.current >= 10000) {
+            lastPresenceSyncRef.current = now;
+            activeSocket.emit('provider_presence_location', {
+              providerId,
+              lat: coords.lat,
+              lng: coords.lng
+            });
+          }
+
+          dispatchedIdsRef.current.forEach((sosId) => {
+            activeSocket.emit('provider_location_update', {
+              id: sosId,
+              location: coords
+            });
+          });
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+    } else {
+      registerProviderWithCoords(null, null);
+    }
+
+    const handleReconnect = () => {
+      const coords = latestLocationRef.current;
+      activeSocket.emit('register_provider', {
+        providerId,
+        lat: coords ? coords.lat : null,
+        lng: coords ? coords.lng : null
+      });
+      activeSocket.emit('get_emergencies', { providerId });
+    };
 
     const handleSync = (data) => {
-      // Prevent duplicates during initial sync
       const uniqueData = Array.from(new Map(data.map(item => [item.id, item])).values());
       setEmergencies(uniqueData);
     };
@@ -106,12 +171,10 @@ export default function ProviderDashboard({ socket: propSocket }) {
       ) {
         playAlarm();
       }
-      
-      // FIX: Check if this SOS ID already exists to prevent duplicate cards
+
       setEmergencies((prev) => {
         const exists = prev.some(emp => emp.id === data.id);
         if (exists) {
-          // Update the existing emergency with any new media/data instead of creating a new one
           return prev.map(emp => emp.id === data.id ? { ...emp, ...data } : emp);
         }
         return [data, ...prev];
@@ -139,6 +202,20 @@ export default function ProviderDashboard({ socket: propSocket }) {
       );
     };
 
+    const handleClaimedByOther = (data) => {
+      setEmergencies((prev) => prev.filter((e) => e.id !== data.id));
+      setSelectedSosId((curr) => (curr === data.id ? null : curr));
+      setDispatchNotice('Another nearby unit has already accepted that SOS alert.');
+      setTimeout(() => setDispatchNotice(''), 5000);
+    };
+
+    const handleAlreadyTaken = (data) => {
+      setEmergencies((prev) => prev.filter((e) => e.id !== data.id));
+      setSelectedSosId((curr) => (curr === data.id ? null : curr));
+      setDispatchNotice('Alert was already dispatched by another nearby provider.');
+      setTimeout(() => setDispatchNotice(''), 5000);
+    };
+
     const handleUpdateLocation = (data) => {
       setEmergencies((prev) =>
         prev.map((emp) => (emp.id === data.id ? { ...emp, location: data.location } : emp))
@@ -161,54 +238,56 @@ export default function ProviderDashboard({ socket: propSocket }) {
       setEmergencies((prev) => prev.filter((e) => e.id !== data.id));
     };
 
+    activeSocket.on('connect', handleReconnect);
     activeSocket.on('sync_emergencies', handleSync);
     activeSocket.on('new_emergency', handleNewEmergency);
     activeSocket.on('update_emergency', handleUpdateEmergency);
     activeSocket.on('update_emergency_status', handleUpdateStatus);
+    activeSocket.on('sos_claimed_by_other', handleClaimedByOther);
+    activeSocket.on('sos_already_taken', handleAlreadyTaken);
     activeSocket.on('update_emergency_location', handleUpdateLocation);
     activeSocket.on('receive_chat_message', handleReceiveChat);
     activeSocket.on('sos_deleted', handleDeleted);
 
     return () => {
+      activeSocket.off('connect', handleReconnect);
       activeSocket.off('sync_emergencies', handleSync);
       activeSocket.off('new_emergency', handleNewEmergency);
       activeSocket.off('update_emergency', handleUpdateEmergency);
       activeSocket.off('update_emergency_status', handleUpdateStatus);
+      activeSocket.off('sos_claimed_by_other', handleClaimedByOther);
+      activeSocket.off('sos_already_taken', handleAlreadyTaken);
       activeSocket.off('update_emergency_location', handleUpdateLocation);
       activeSocket.off('receive_chat_message', handleReceiveChat);
       activeSocket.off('sos_deleted', handleDeleted);
 
       if (trackerRef.current && navigator.geolocation) {
         navigator.geolocation.clearWatch(trackerRef.current);
+        trackerRef.current = null;
       }
     };
-  }, [activeSocket, serviceType]);
+  }, [activeSocket, serviceType, providerId]);
 
   const handleAccept = (sosId) => {
-    activeSocket.emit('accept_sos', { id: sosId });
+    activeSocket.emit('accept_sos', {
+      id: sosId,
+      providerId,
+      providerName: providerInfo?.serviceName || serviceType
+    });
+
     setEmergencies((prev) =>
       prev.map((e) => (e.id === sosId ? { ...e, status: 'Dispatched' } : e))
     );
 
-    if (navigator.geolocation) {
-      if (trackerRef.current) {
-        navigator.geolocation.clearWatch(trackerRef.current);
-      }
-      trackerRef.current = navigator.geolocation.watchPosition(
-        (position) => {
-          const coords = {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude
-          };
-          setMyLocation(coords);
-          activeSocket.emit('provider_location_update', {
-            id: sosId,
-            location: coords
-          });
-        },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
-      );
+    if (!dispatchedIdsRef.current.includes(sosId)) {
+      dispatchedIdsRef.current = [...dispatchedIdsRef.current, sosId];
+    }
+
+    if (latestLocationRef.current) {
+      activeSocket.emit('provider_location_update', {
+        id: sosId,
+        location: latestLocationRef.current
+      });
     }
   };
 
@@ -507,6 +586,21 @@ export default function ProviderDashboard({ socket: propSocket }) {
         </div>
       </header>
 
+      {dispatchNotice && (
+        <div style={{
+          padding: '0.85rem 1.3rem',
+          borderRadius: '18px',
+          background: '#fef3c7',
+          border: '1.5px solid #f59e0b',
+          color: '#92400e',
+          fontWeight: 800,
+          fontSize: '0.92rem',
+          textAlign: 'center'
+        }}>
+          {dispatchNotice}
+        </div>
+      )}
+
       <div className="cmd-grid-sky">
         <div className="panel-sky-3d">
           <div className="tab-bar-sky">
@@ -756,7 +850,7 @@ export default function ProviderDashboard({ socket: propSocket }) {
                         </Marker>
                         {myLocation && (
                           <Marker position={[myLocation.lat, myLocation.lng]} icon={rescueIcon}>
-                            <Popup>Your Rescue Unit</Popup>
+                            <Popup>Your Rescue Unit (Live)</Popup>
                           </Marker>
                         )}
                         {myLocation && (

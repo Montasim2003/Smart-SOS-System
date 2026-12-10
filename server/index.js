@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const http = require('http');
+const https = require('https');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const multer = require('multer');
@@ -15,7 +16,6 @@ const User = require('./models/User');
 const Provider = require('./models/Provider');
 const Emergency = require('./models/Emergency');
 
-// Firebase Admin Safe Initialization
 let firebaseReady = false;
 try {
   const localPath = path.join(__dirname, 'firebase-service-account.json');
@@ -43,7 +43,6 @@ try {
   console.error('Firebase Admin initialization error:', err.message);
 }
 
-// Haversine Formula to calculate distance in Kilometers
 function getDistanceKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
   const dLat = (lat2 - lat1) * (Math.PI / 180);
@@ -56,6 +55,30 @@ function getDistanceKm(lat1, lon1, lat2, lon2) {
       Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+const MAX_NEAREST_PROVIDERS = 10;
+
+async function getNearestProviderIds(lat, lng, service, limit = MAX_NEAREST_PROVIDERS) {
+  const query = {
+    'location.lat': { $ne: null },
+    'location.lng': { $ne: null }
+  };
+
+  if (service && service !== 'All Emergency' && service !== 'General SOS') {
+    query.serviceType = service;
+  }
+
+  const providers = await Provider.find(query).select('_id location').lean();
+
+  return providers
+    .map((p) => ({
+      id: p._id,
+      distance: getDistanceKm(lat, lng, p.location.lat, p.location.lng)
+    }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, limit)
+    .map((p) => p.id);
 }
 
 const app = express();
@@ -77,6 +100,12 @@ const io = new Server(server, {
   pingInterval: 25000,
   maxHttpBufferSize: 1e7
 });
+
+function emitToTargetedProviders(providerIds, eventName, payload) {
+  (providerIds || []).forEach((pid) => {
+    io.to(`provider_${pid.toString()}`).emit(eventName, payload);
+  });
+}
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -192,7 +221,7 @@ function isValidBangladeshiNID(nid, dob) {
 }
 
 app.get('/api/ping', (req, res) => {
-  res.json({ ok: true, firebaseReady });
+  res.json({ ok: true, firebaseReady, timestamp: Date.now() });
 });
 
 app.post('/api/auth/user/register', upload.single('nidPhoto'), async (req, res) => {
@@ -315,7 +344,6 @@ app.post('/api/auth/user/profile', async (req, res) => {
   }
 });
 
-// Save Mobile FCM Push Token & Latest GPS Coordinates while Logged In
 app.post('/api/user/device-sync', async (req, res) => {
   try {
     const { userId, fcmToken, lat, lng } = req.body;
@@ -336,7 +364,6 @@ app.post('/api/user/device-sync', async (req, res) => {
   }
 });
 
-// Disconnect Push & Location completely when User Logs Out
 app.post('/api/user/device-logout', async (req, res) => {
   try {
     const { userId } = req.body;
@@ -356,11 +383,16 @@ app.post('/api/user/device-logout', async (req, res) => {
 
 app.post('/api/auth/provider/register', async (req, res) => {
   try {
-    const { serviceName, email, password, serviceType } = req.body;
+    const { serviceName, email, password, serviceType, lat, lng } = req.body;
     let provider = await Provider.findOne({ email });
     if (provider) return res.status(400).json({ success: false, message: 'Email already exists' });
 
-    provider = new Provider({ serviceName, email, password, serviceType });
+    const providerData = { serviceName, email, password, serviceType };
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      providerData.location = { lat, lng, updatedAt: new Date() };
+    }
+
+    provider = new Provider(providerData);
     await provider.save();
 
     const token = jwt.sign({ id: provider._id, role: 'provider' }, JWT_SECRET, { expiresIn: '7d' });
@@ -381,12 +413,17 @@ app.post('/api/auth/provider/register', async (req, res) => {
 
 app.post('/api/auth/provider/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, lat, lng } = req.body;
     const provider = await Provider.findOne({ email });
     if (!provider) return res.status(400).json({ success: false, message: 'Invalid credentials' });
 
     const isMatch = await provider.comparePassword(password);
     if (!isMatch) return res.status(400).json({ success: false, message: 'Invalid credentials' });
+
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      provider.location = { lat, lng, updatedAt: new Date() };
+      await provider.save();
+    }
 
     const token = jwt.sign({ id: provider._id, role: 'provider' }, JWT_SECRET, { expiresIn: '7d' });
     res.json({
@@ -404,7 +441,6 @@ app.post('/api/auth/provider/login', async (req, res) => {
   }
 });
 
-// Native Lock-Screen Auto Crash SOS Trigger
 app.post('/api/sos/auto-trigger', async (req, res) => {
   try {
     const { userId, lat, lng } = req.body;
@@ -413,6 +449,7 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
     const user = await User.findById(userId).lean();
     const sosId = 'SOS-AUTO-' + Date.now();
     const location = { lat: Number(lat) || 23.8103, lng: Number(lng) || 90.4125 };
+    const targetProviderIds = await getNearestProviderIds(location.lat, location.lng, 'All Emergency', MAX_NEAREST_PROVIDERS);
 
     const savedEmergency = await Emergency.findOneAndUpdate(
       { emergencyId: sosId },
@@ -423,6 +460,8 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
           service: 'All Emergency',
           message: '🚨 AUTO CRASH DETECTED! Rider did not respond within 20 seconds.',
           location,
+          targetProviderIds,
+          assignedProviderId: null,
           profile: {
             name: user?.username || 'Citizen',
             nidNumber: user?.nidNumber || 'Verified Citizen',
@@ -442,7 +481,7 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
       chatMessages: savedEmergency.chatMessages || []
     };
 
-    io.emit('new_emergency', sosReport);
+    emitToTargetedProviders(targetProviderIds, 'new_emergency', sosReport);
 
     if (firebaseReady) {
       const query = {
@@ -478,7 +517,7 @@ app.post('/api/sos/auto-trigger', async (req, res) => {
       }
     }
 
-    res.json({ success: true, id: sosId });
+    res.json({ success: true, id: sosId, notifiedProviders: targetProviderIds.length });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -511,7 +550,12 @@ app.post('/api/sos/update', upload.fields([
         updateTimestamp: new Date().toISOString()
       };
 
-      io.emit('update_emergency', updateData);
+      if (emergency.assignedProviderId) {
+        io.to(`provider_${emergency.assignedProviderId.toString()}`).emit('update_emergency', updateData);
+      } else {
+        emitToTargetedProviders(emergency.targetProviderIds || [], 'update_emergency', updateData);
+      }
+
       res.status(200).json({ success: true, message: 'SOS media updated successfully', updateData });
     } else {
       res.status(404).json({ success: false, message: 'Emergency not found' });
@@ -522,9 +566,63 @@ app.post('/api/sos/update', upload.fields([
 });
 
 io.on('connection', (socket) => {
-  socket.on('get_emergencies', async () => {
+  socket.on('register_provider', async ({ providerId, lat, lng } = {}) => {
+    if (!providerId || !mongoose.Types.ObjectId.isValid(providerId)) return;
+    socket.join(`provider_${providerId}`);
+
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      await Provider.findByIdAndUpdate(providerId, {
+        $set: { location: { lat, lng, updatedAt: new Date() } }
+      });
+    }
+
     try {
-      const emergencies = await Emergency.find().sort({ createdAt: -1 }).lean();
+      const emergencies = await Emergency.find({
+        $or: [
+          { status: 'Pending', targetProviderIds: providerId },
+          { status: 'Dispatched', assignedProviderId: providerId }
+        ]
+      }).sort({ createdAt: -1 }).lean();
+
+      const formatted = emergencies.map(e => ({
+        ...e,
+        id: e.emergencyId,
+        chatMessages: e.chatMessages || []
+      }));
+      socket.emit('sync_emergencies', formatted);
+    } catch (err) {
+      console.error('Error syncing provider emergencies:', err);
+    }
+  });
+
+  socket.on('provider_presence_location', async ({ providerId, lat, lng } = {}) => {
+    if (!providerId || !mongoose.Types.ObjectId.isValid(providerId)) return;
+    if (typeof lat !== 'number' || typeof lng !== 'number') return;
+
+    try {
+      await Provider.findByIdAndUpdate(providerId, {
+        $set: { location: { lat, lng, updatedAt: new Date() } }
+      });
+    } catch (err) {
+      console.error('Error updating provider presence location:', err);
+    }
+  });
+
+  socket.on('get_emergencies', async (params = {}) => {
+    try {
+      const providerId = params?.providerId;
+      let query = {};
+
+      if (providerId && mongoose.Types.ObjectId.isValid(providerId)) {
+        query = {
+          $or: [
+            { status: 'Pending', targetProviderIds: providerId },
+            { status: 'Dispatched', assignedProviderId: providerId }
+          ]
+        };
+      }
+
+      const emergencies = await Emergency.find(query).sort({ createdAt: -1 }).lean();
       const formatted = emergencies.map(e => ({
         ...e,
         id: e.emergencyId,
@@ -546,6 +644,14 @@ io.on('connection', (socket) => {
     };
 
     try {
+      const sosLat = data.location?.lat ?? data.location?.latitude;
+      const sosLng = data.location?.lng ?? data.location?.longitude;
+      let targetProviderIds = [];
+
+      if (typeof sosLat === 'number' && typeof sosLng === 'number') {
+        targetProviderIds = await getNearestProviderIds(sosLat, sosLng, data.service, MAX_NEAREST_PROVIDERS);
+      }
+
       const savedEmergency = await Emergency.findOneAndUpdate(
         { emergencyId: data.id },
         {
@@ -554,6 +660,8 @@ io.on('connection', (socket) => {
             emergencyId: data.id,
             service: data.service,
             location: data.location,
+            targetProviderIds,
+            assignedProviderId: null,
             photoUrl: saveBase64Photo(data.photo),
             photoFrontUrl: saveBase64Photo(data.photoFront),
             photoBackUrl: saveBase64Photo(data.photoBack),
@@ -573,11 +681,7 @@ io.on('connection', (socket) => {
         chatMessages: savedEmergency.chatMessages || []
       };
 
-      io.emit('new_emergency', sosReport);
-
-      // Send High-Priority Heads-Up Push Notifications to all logged-in users within 1km radius
-      const sosLat = data.location?.lat ?? data.location?.latitude;
-      const sosLng = data.location?.lng ?? data.location?.longitude;
+      emitToTargetedProviders(targetProviderIds, 'new_emergency', sosReport);
 
       if (firebaseReady && typeof sosLat === 'number' && typeof sosLng === 'number') {
         const query = {
@@ -637,13 +741,50 @@ io.on('connection', (socket) => {
 
   socket.on('accept_sos', async (data) => {
     try {
-      await Emergency.findOneAndUpdate(
-        { emergencyId: data.id },
-        { $set: { status: 'Dispatched' } },
-        { strict: false }
-      );
-      io.emit('update_emergency_status', { id: data.id, status: 'Dispatched' });
-      io.emit('sos_accepted', { id: data.id, sosId: data.id, message: 'Help is on the way!' });
+      const providerId = data.providerId && mongoose.Types.ObjectId.isValid(data.providerId)
+        ? data.providerId
+        : null;
+
+      const updateFields = {
+        status: 'Dispatched',
+        assignedProviderName: data.providerName || 'Rescue Unit'
+      };
+      if (providerId) {
+        updateFields.assignedProviderId = providerId;
+      }
+
+      const updated = await Emergency.findOneAndUpdate(
+        { emergencyId: data.id, status: 'Pending' },
+        { $set: updateFields },
+        { new: true, strict: false }
+      ).lean();
+
+      if (!updated) {
+        socket.emit('sos_already_taken', { id: data.id });
+        return;
+      }
+
+      if (providerId) {
+        io.to(`provider_${providerId}`).emit('update_emergency_status', {
+          id: data.id,
+          status: 'Dispatched',
+          assignedProviderId: providerId
+        });
+
+        const otherProviders = (updated.targetProviderIds || []).filter(
+          (pid) => pid.toString() !== providerId.toString()
+        );
+        emitToTargetedProviders(otherProviders, 'sos_claimed_by_other', { id: data.id });
+      } else {
+        io.emit('update_emergency_status', { id: data.id, status: 'Dispatched' });
+      }
+
+      io.emit('sos_accepted', {
+        id: data.id,
+        sosId: data.id,
+        message: 'Help is on the way!',
+        providerName: updated.assignedProviderName
+      });
     } catch (err) {
       console.error('Error accepting SOS:', err);
     }
@@ -651,12 +792,22 @@ io.on('connection', (socket) => {
 
   socket.on('live_location_update', async (data) => {
     try {
-      await Emergency.findOneAndUpdate(
+      const updated = await Emergency.findOneAndUpdate(
         { emergencyId: data.id },
         { $set: { location: data.location } },
-        { strict: false }
-      );
-      io.emit('update_emergency_location', { id: data.id, location: data.location });
+        { new: true, strict: false }
+      ).lean();
+
+      if (!updated) return;
+
+      const payload = { id: data.id, location: data.location };
+      if (updated.assignedProviderId) {
+        io.to(`provider_${updated.assignedProviderId.toString()}`).emit('update_emergency_location', payload);
+      } else if (updated.targetProviderIds && updated.targetProviderIds.length > 0) {
+        emitToTargetedProviders(updated.targetProviderIds, 'update_emergency_location', payload);
+      } else {
+        io.emit('update_emergency_location', payload);
+      }
     } catch (err) {
       console.error('Error updating live location:', err);
     }
@@ -701,8 +852,12 @@ io.on('connection', (socket) => {
 
   socket.on('delete_sos', async (data) => {
     try {
-      await Emergency.findOneAndDelete({ emergencyId: data.id });
-      io.emit('sos_deleted', { id: data.id });
+      const deleted = await Emergency.findOneAndDelete({ emergencyId: data.id }).lean();
+      if (deleted && deleted.targetProviderIds && deleted.targetProviderIds.length > 0) {
+        emitToTargetedProviders(deleted.targetProviderIds, 'sos_deleted', { id: data.id });
+      } else {
+        io.emit('sos_deleted', { id: data.id });
+      }
     } catch (err) {
       console.error('Error deleting SOS:', err);
     }
@@ -712,14 +867,23 @@ io.on('connection', (socket) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error("Backend Catch:", err.message);
-  res.status(500).json({ 
-    success: false, 
-    message: err.message || 'Server encountered an error. The file might be too large.' 
+  console.error('Backend Catch:', err.message);
+  res.status(500).json({
+    success: false,
+    message: err.message || 'Server encountered an error. The file might be too large.'
   });
 });
 
 const PORT = process.env.PORT || 5000;
+const SELF_PING_URL = process.env.RENDER_EXTERNAL_URL || 'https://smart-sos-system.onrender.com';
+
 server.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
+  if (process.env.NODE_ENV === 'production' || process.env.RENDER_EXTERNAL_URL) {
+    setInterval(() => {
+      https.get(`${SELF_PING_URL}/api/ping`, (res) => {
+        res.resume();
+      }).on('error', () => {});
+    }, 10 * 60 * 1000);
+  }
 });

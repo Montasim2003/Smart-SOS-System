@@ -1,32 +1,29 @@
 const mongoose = require('mongoose');
 
 const emergencySchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   emergencyId: { type: String, required: true, unique: true },
-  service: { type: String },
+  service: { type: String, required: true },
+  status: { type: String, default: 'Pending' },
   location: {
-    lat: { type: Number },
-    lng: { type: Number },
-    accuracy: { type: Number }
+    lat: Number,
+    lng: Number
   },
   providerLocation: {
-    lat: { type: Number },
-    lng: { type: Number }
+    lat: Number,
+    lng: Number
   },
-  photoUrl: { type: String },
-  photoFrontUrl: { type: String },
-  photoBackUrl: { type: String },
-  profile: {
-    username: { type: String },
-    phone: { type: String },
-    bloodGroup: { type: String },
-    medicalNotes: { type: String },
-    contacts: { type: String },
-  },
-  status: { type: String, default: 'Pending' },
-  message: { type: String },
-  voiceUrl: { type: String },
-  videoUrl: { type: String },
-}, { timestamps: true });
+  targetProviderIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Provider' }],
+  assignedProviderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Provider', default: null },
+  assignedProviderName: { type: String, default: null },
+  photoUrl: { type: String, default: null },
+  photoFrontUrl: { type: String, default: null },
+  photoBackUrl: { type: String, default: null },
+  voiceUrl: { type: String, default: null },
+  videoUrl: { type: String, default: null },
+  message: { type: String, default: '' },
+  profile: { type: mongoose.Schema.Types.Mixed, default: {} },
+  chatMessages: { type: Array, default: [] }
+}, { timestamps: true, strict: false });
 
 module.exports = mongoose.model('Emergency', emergencySchema);
