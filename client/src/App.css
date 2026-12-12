@@ -122,7 +122,6 @@ body {
   100% { transform: translateX(18px); }
 }
 
-/* হালকা ট্রান্সপারেন্ট গ্লাস ব্যাকগ্রাউন্ড */
 .glass-3d-shell {
   width: 100%;
   max-width: 500px;
@@ -205,7 +204,6 @@ body {
   color: #ffffff;
 }
 
-/* SOS ডায়াল সব স্ক্রিনে মাঝখানে রাখার র‍্যাপার */
 .cross-hub-wrapper {
   width: 100%;
   display: flex;
@@ -325,17 +323,17 @@ body {
 .service-orb-node {
   position: absolute;
   z-index: 4;
-  width: 96px;
-  height: 96px;
+  width: 98px;
+  height: 98px;
   border-radius: 50%;
   border: none;
   cursor: pointer;
-  padding: 11px;
-  background: linear-gradient(145deg, #ffffff, #cfe3fb);
+  padding: 9px;
+  background: linear-gradient(145deg, #ffffff, #dce9f9);
   box-shadow:
-    8px 12px 24px rgba(60, 115, 180, 0.35),
+    8px 12px 24px rgba(60, 115, 180, 0.32),
     inset 0 3px 5px #ffffff,
-    inset 0 -4px 7px rgba(130, 175, 220, 0.5);
+    inset 0 -4px 7px rgba(130, 175, 220, 0.45);
   transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
   display: flex;
   align-items: center;
@@ -343,45 +341,177 @@ body {
 }
 
 .service-orb-inner {
+  position: relative;
   width: 100%;
   height: 100%;
   border-radius: 50%;
   background: radial-gradient(circle at 32% 28%, #5ee7ff 0%, #0088ff 58%, #0044bb 100%);
   box-shadow:
-    inset 0 4px 9px rgba(255, 255, 255, 0.85),
-    inset 0 -5px 10px rgba(0, 30, 105, 0.7),
+    inset 0 4px 9px rgba(255, 255, 255, 0.82),
+    inset 0 -5px 10px rgba(0, 30, 105, 0.65),
     0 3px 10px rgba(0, 136, 255, 0.35);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  gap: 2px;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.service-orb-inner::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 16%;
+  width: 68%;
+  height: 36%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
+}
+
+.service-orb-svg {
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28));
 }
 
 .service-orb-inner span {
-  font-size: 0.62rem;
+  position: relative;
+  z-index: 2;
+  font-size: 0.57rem;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
-  text-shadow: 0 1px 3px rgba(0, 25, 80, 0.6);
+  letter-spacing: 0.35px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  line-height: 1;
+}
+
+/* 1. Ambulance — Red Medical Theme */
+.node-ambulance {
+  background: linear-gradient(145deg, #fff5f5, #fecdd3);
+  box-shadow:
+    8px 12px 24px rgba(190, 18, 60, 0.28),
+    0 0 20px rgba(239, 68, 68, 0.32),
+    inset 0 3px 5px #ffffff,
+    inset 0 -4px 7px rgba(244, 63, 94, 0.35);
+}
+
+.orb-ambulance {
+  background: radial-gradient(circle at 32% 28%, #ff8585 0%, #dc2626 56%, #880d1e 100%);
+  box-shadow:
+    inset 0 4px 9px rgba(255, 255, 255, 0.78),
+    inset 0 -6px 11px rgba(95, 6, 22, 0.75),
+    0 4px 12px rgba(220, 38, 38, 0.45);
+}
+
+.node-ambulance:hover {
+  box-shadow:
+    12px 16px 28px rgba(190, 18, 60, 0.38),
+    0 0 28px rgba(239, 68, 68, 0.55);
+}
+
+/* 2. Fire Service — Fiery Orange & Flame Glow Theme */
+.node-fire {
+  background: linear-gradient(145deg, #fffbeb, #fed7aa);
+  box-shadow:
+    8px 12px 24px rgba(194, 65, 12, 0.3),
+    0 0 22px rgba(249, 115, 22, 0.42),
+    inset 0 3px 5px #ffffff,
+    inset 0 -4px 7px rgba(251, 146, 60, 0.4);
+}
+
+.node-fire::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 25%, rgba(251, 146, 60, 0.48) 0%, rgba(249, 115, 22, 0.16) 55%, transparent 75%);
+  animation: fireGlowPulse 2.2s ease-in-out infinite alternate;
+  z-index: -1;
+  pointer-events: none;
+}
+
+@keyframes fireGlowPulse {
+  0% { transform: scale(0.96); opacity: 0.75; }
+  100% { transform: scale(1.09); opacity: 1; }
+}
+
+.orb-fire {
+  background: radial-gradient(circle at 35% 24%, #fde047 0%, #f97316 52%, #b9380c 100%);
+  box-shadow:
+    inset 0 4px 9px rgba(255, 250, 220, 0.85),
+    inset 0 -6px 11px rgba(124, 45, 18, 0.75),
+    0 4px 12px rgba(249, 115, 22, 0.5);
+}
+
+.node-fire:hover {
+  box-shadow:
+    12px 16px 28px rgba(194, 65, 12, 0.42),
+    0 0 30px rgba(249, 115, 22, 0.65);
+}
+
+/* 3. Police — Deep Royal Navy Shield Theme */
+.node-police {
+  background: linear-gradient(145deg, #eff6ff, #bfdbfe);
+  box-shadow:
+    8px 12px 24px rgba(30, 58, 138, 0.32),
+    0 0 20px rgba(37, 99, 235, 0.32),
+    inset 0 3px 5px #ffffff,
+    inset 0 -4px 7px rgba(59, 130, 246, 0.4);
+}
+
+.orb-police {
+  background: radial-gradient(circle at 32% 28%, #60a5fa 0%, #1d4ed8 55%, #0c1f5c 100%);
+  box-shadow:
+    inset 0 4px 9px rgba(255, 255, 255, 0.8),
+    inset 0 -6px 11px rgba(10, 22, 72, 0.82),
+    0 4px 12px rgba(29, 78, 216, 0.48);
+}
+
+.node-police:hover {
+  box-shadow:
+    12px 16px 28px rgba(30, 58, 138, 0.45),
+    0 0 28px rgba(37, 99, 235, 0.55);
+}
+
+/* 4. Hospital — Emerald Green Medical Theme */
+.node-hospital {
+  background: linear-gradient(145deg, #ecfdf5, #a7f3d0);
+  box-shadow:
+    8px 12px 24px rgba(4, 120, 87, 0.28),
+    0 0 20px rgba(16, 185, 129, 0.34),
+    inset 0 3px 5px #ffffff,
+    inset 0 -4px 7px rgba(52, 211, 153, 0.4);
+}
+
+.orb-hospital {
+  background: radial-gradient(circle at 32% 28%, #5eead4 0%, #059669 56%, #064e3b 100%);
+  box-shadow:
+    inset 0 4px 9px rgba(255, 255, 255, 0.8),
+    inset 0 -6px 11px rgba(4, 62, 46, 0.78),
+    0 4px 12px rgba(5, 150, 105, 0.45);
+}
+
+.node-hospital:hover {
+  box-shadow:
+    12px 16px 28px rgba(4, 120, 87, 0.4),
+    0 0 28px rgba(16, 185, 129, 0.55);
 }
 
 .service-orb-node:hover {
   transform: scale(1.09) translateY(-3px);
-  box-shadow:
-    12px 16px 28px rgba(50, 105, 175, 0.45),
-    0 0 22px rgba(0, 136, 255, 0.4);
 }
 
 .service-orb-node:active {
   transform: scale(0.95);
 }
 
-.node-top { top: 0; left: calc(50% - 48px); }
-.node-bottom { bottom: 0; left: calc(50% - 48px); }
-.node-left { left: 0; top: calc(50% - 48px); }
-.node-right { right: 0; top: calc(50% - 48px); }
+.node-top { top: 0; left: calc(50% - 49px); }
+.node-bottom { bottom: 0; left: calc(50% - 49px); }
+.node-left { left: 0; top: calc(50% - 49px); }
+.node-right { right: 0; top: calc(50% - 49px); }
 
 .btn-3d-aqua {
   width: 100%;
@@ -460,7 +590,6 @@ body {
   box-shadow: 0 8px 18px rgba(50, 105, 175, 0.3);
 }
 
-/* ফোনের স্ক্রিনের জন্য রেসপন্সিভ ফিক্স */
 @media (max-width: 480px) {
   .water-bg-wrapper {
     padding: 0.9rem 0.65rem;

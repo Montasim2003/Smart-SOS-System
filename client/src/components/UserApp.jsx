@@ -5,8 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { Geolocation } from '@capacitor/geolocation';
 import {
-  Plus, Flame, Shield, AlertTriangle, User, LogOut,
-  Activity, X, Mic, Video, Send, CheckCircle,
+  User, LogOut, Activity, X, Mic, Video, Send, CheckCircle,
   MessageSquare, Image, Trash2, Navigation, ShieldCheck, Radio
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle } from 'react-leaflet';
@@ -910,16 +909,20 @@ export default function UserApp() {
             <div className="cross-track-h" />
             <div className="cross-track-v" />
 
-            <button className="service-orb-node node-top" onClick={() => triggerSOS('Ambulance')}>
-              <div className="service-orb-inner">
-                <Plus size={24} strokeWidth={2.8} />
+            <button className="service-orb-node node-top node-ambulance" onClick={() => triggerSOS('Ambulance')}>
+              <div className="service-orb-inner orb-ambulance">
+                <svg className="service-orb-svg" viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+                  <path d="M9.5 3h5a1 1 0 0 1 1 1v4.5H20a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-4.5V20a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-4.5H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1h4.5V4a1 1 0 0 1 1-1z" />
+                </svg>
                 <span>Ambulance</span>
               </div>
             </button>
 
-            <button className="service-orb-node node-left" onClick={() => triggerSOS('Fire Service')}>
-              <div className="service-orb-inner">
-                <Flame size={24} strokeWidth={2.5} />
+            <button className="service-orb-node node-left node-fire" onClick={() => triggerSOS('Fire Service')}>
+              <div className="service-orb-inner orb-fire">
+                <svg className="service-orb-svg" viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+                  <path d="M12.6 2.2c.3 2.5-1.1 4.4-2.4 5.9-1.1 1.3-2.1 2.5-2.1 4.4 0 1.4.8 2.6 2 3.1-.3-1.1 0-2.4.9-3.3.7-.7 1.3-1.4 1.5-2.4 1.4 1.2 2.4 2.8 2.4 4.7 0 1.2-.5 2.3-1.3 3.1 2.7-.6 4.9-3.1 4.9-6.2 0-3.4-2.2-6.1-5.9-9.3zM12 22c-4.1 0-7.5-3.2-7.5-7.4 0-3.3 2-5.9 3.9-8 .9-1 1.8-2.1 2.2-3.5.1-.5.7-.7 1.1-.4 4.8 3.6 7.8 7 7.8 11.7C19.5 18.7 16.2 22 12 22z" />
+                </svg>
                 <span>Fire</span>
               </div>
             </button>
@@ -930,16 +933,22 @@ export default function UserApp() {
               </div>
             </button>
 
-            <button className="service-orb-node node-right" onClick={() => triggerSOS('Police')}>
-              <div className="service-orb-inner">
-                <Shield size={24} strokeWidth={2.5} />
+            <button className="service-orb-node node-right node-police" onClick={() => triggerSOS('Police')}>
+              <div className="service-orb-inner orb-police">
+                <svg className="service-orb-svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 2.5l7 3v5.8c0 4.6-3 8.5-7 10.2-4-1.7-7-5.6-7-10.2V5.5l7-3z" fill="rgba(255,255,255,0.16)" />
+                  <path d="M12 7.2l1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.4L12 7.2z" fill="currentColor" stroke="none" />
+                </svg>
                 <span>Police</span>
               </div>
             </button>
 
-            <button className="service-orb-node node-bottom" onClick={() => triggerSOS('Hospital')}>
-              <div className="service-orb-inner">
-                <AlertTriangle size={24} strokeWidth={2.5} />
+            <button className="service-orb-node node-bottom node-hospital" onClick={() => triggerSOS('Hospital')}>
+              <div className="service-orb-inner orb-hospital">
+                <svg className="service-orb-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="4" fill="#ffffff" />
+                  <path d="M8.5 7.5v9M15.5 7.5v9M8.5 12h7" stroke="#047857" strokeWidth="2.6" strokeLinecap="round" />
+                </svg>
                 <span>Hospital</span>
               </div>
             </button>
