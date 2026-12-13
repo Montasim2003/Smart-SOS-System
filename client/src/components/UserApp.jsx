@@ -68,6 +68,18 @@ function calculateDistanceKm(lat1, lon1, lat2, lon2) {
   return Number((R * c).toFixed(2));
 }
 
+function getSavedRealCoords() {
+  try {
+    const raw = localStorage.getItem('last_known_real_coords');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.lat === 'number' && typeof parsed?.lng === 'number') {
+      return parsed;
+    }
+  } catch (e) {}
+  return null;
+}
+
 export default function UserApp() {
   const navigate = useNavigate();
   const [user, setUser] = useState(null);
@@ -81,7 +93,7 @@ export default function UserApp() {
   const [activeSosId, setActiveSosId] = useState(null);
   const [sosModalOpen, setSosModalOpen] = useState(false);
   const [selectedService, setSelectedService] = useState('All Emergency');
-  const [location, setLocation] = useState(null);
+  const [location, setLocation] = useState(() => getSavedRealCoords());
   const [message, setMessage] = useState('');
   const [isSendingMedia, setIsSendingMedia] = useState(false);
 
@@ -109,7 +121,8 @@ export default function UserApp() {
   const chatEndRef = useRef(null);
   const activeSosIdRef = useRef(null);
   const chatOpenRef = useRef(false);
-  const myLocationRef = useRef(null);
+  const myLocationRef = useRef(getSavedRealCoords());
+  const lastLocationTimestampRef = useRef(0);
   const userIdRef = useRef(null);
   const fcmTokenRef = useRef(null);
   const lastDeviceSyncRef = useRef(0);
@@ -119,7 +132,9 @@ export default function UserApp() {
   }, [activeSosId]);
 
   useEffect(() => {
-    myLocationRef.current = location;
+    if (location) {
+      myLocationRef.current = location;
+    }
   }, [location]);
 
   useEffect(() => {
@@ -147,6 +162,20 @@ export default function UserApp() {
         })
       });
     } catch (e) {}
+  };
+
+  const applyValidCoords = (coords, forceSync = false) => {
+    if (!coords || typeof coords.lat !== 'number' || typeof coords.lng !== 'number') return null;
+    setLocation(coords);
+    myLocationRef.current = coords;
+    lastLocationTimestampRef.current = Date.now();
+    try {
+      localStorage.setItem('last_known_real_coords', JSON.stringify(coords));
+    } catch (e) {}
+    if (userIdRef.current) {
+      syncDeviceToBackend(userIdRef.current, fcmTokenRef.current, coords, forceSync);
+    }
+    return coords;
   };
 
   const playNearbyBeep = () => {
@@ -180,37 +209,41 @@ export default function UserApp() {
         if (perm.location !== 'granted') {
           await Geolocation.requestPermissions();
         }
-        const pos = await Geolocation.getCurrentPosition({
-          enableHighAccuracy: true,
-          timeout: 8000,
-          maximumAge: 0
-        });
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setLocation(coords);
-        myLocationRef.current = coords;
-        if (userIdRef.current) {
-          syncDeviceToBackend(userIdRef.current, fcmTokenRef.current, coords, true);
+        try {
+          const pos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 15000
+          });
+          return applyValidCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }, true);
+        } catch (highAccErr) {
+          const fallbackPos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: false,
+            timeout: 6000,
+            maximumAge: 60000
+          });
+          return applyValidCoords({ lat: fallbackPos.coords.latitude, lng: fallbackPos.coords.longitude }, true);
         }
-        return coords;
       } else if (navigator.geolocation) {
-        return await new Promise((resolve) => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => {
-              const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-              setLocation(coords);
-              myLocationRef.current = coords;
-              if (userIdRef.current) {
-                syncDeviceToBackend(userIdRef.current, fcmTokenRef.current, coords, true);
-              }
-              resolve(coords);
-            },
-            () => resolve(myLocationRef.current),
-            { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-          );
-        });
+        const getWebPos = (highAcc, timeoutMs, maxAgeMs) =>
+          new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+              (err) => reject(err),
+              { enableHighAccuracy: highAcc, timeout: timeoutMs, maximumAge: maxAgeMs }
+            );
+          });
+
+        try {
+          const coords = await getWebPos(true, 10000, 15000);
+          return applyValidCoords(coords, true);
+        } catch (highAccErr) {
+          const fallbackCoords = await getWebPos(false, 6000, 60000);
+          return applyValidCoords(fallbackCoords, true);
+        }
       }
     } catch (e) {}
-    return myLocationRef.current;
+    return myLocationRef.current || getSavedRealCoords();
   };
 
   const stopLiveGpsTracking = async () => {
@@ -228,11 +261,7 @@ export default function UserApp() {
     await stopLiveGpsTracking();
 
     const handleCoordsUpdate = (coords) => {
-      setLocation(coords);
-      myLocationRef.current = coords;
-      if (userIdRef.current) {
-        syncDeviceToBackend(userIdRef.current, fcmTokenRef.current, coords, false);
-      }
+      applyValidCoords(coords, false);
       const targetSosId = sosId || activeSosIdRef.current;
       if (targetSosId) {
         socket.emit('live_location_update', {
@@ -248,9 +277,11 @@ export default function UserApp() {
         if (perm.location !== 'granted') {
           await Geolocation.requestPermissions();
         }
-        await getAccurateCurrentLocation();
+        getAccurateCurrentLocation().then((initialCoords) => {
+          if (initialCoords) handleCoordsUpdate(initialCoords);
+        });
         watchIdRef.current = await Geolocation.watchPosition(
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
+          { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
           (pos) => {
             if (pos?.coords) {
               handleCoordsUpdate({ lat: pos.coords.latitude, lng: pos.coords.longitude });
@@ -262,12 +293,15 @@ export default function UserApp() {
     }
 
     if (!navigator.geolocation) return;
+    getAccurateCurrentLocation().then((initialCoords) => {
+      if (initialCoords) handleCoordsUpdate(initialCoords);
+    });
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         handleCoordsUpdate({ lat: pos.coords.latitude, lng: pos.coords.longitude });
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
     );
   };
 
@@ -511,10 +545,16 @@ export default function UserApp() {
       JSON.stringify({ id: sosId, service: serviceName, dispatched: rescueDispatched })
     );
 
-    startLiveGpsTracking(sosId);
+    const hasFreshCoords =
+      myLocationRef.current && Date.now() - lastLocationTimestampRef.current < 15000;
 
-    const exactCoords = myLocationRef.current || (await getAccurateCurrentLocation());
+    const exactCoords = hasFreshCoords
+      ? myLocationRef.current
+      : (await getAccurateCurrentLocation()) || myLocationRef.current || getSavedRealCoords();
+
     const currentLoc = exactCoords || { lat: 23.8103, lng: 90.4125 };
+
+    startLiveGpsTracking(sosId);
 
     const userProfilePayload = {
       name: user?.username || 'Citizen',
